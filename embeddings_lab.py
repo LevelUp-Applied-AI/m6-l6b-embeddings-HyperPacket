@@ -5,6 +5,7 @@ Compare three text representation methods — TF-IDF, GloVe, and
 DistilBERT — on the BBC News corpus (5 categories).
 """
 
+import torch
 import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -16,7 +17,9 @@ def build_tfidf(texts):
 
     Returns (tfidf_matrix, vectorizer).
     """
-    pass
+    vectorizer = TfidfVectorizer()
+    tfidf_matrix = vectorizer.fit_transform(texts)
+    return tfidf_matrix, vectorizer
 
 
 def compute_tfidf_similarity(tfidf_matrix):
@@ -24,7 +27,7 @@ def compute_tfidf_similarity(tfidf_matrix):
 
     Returns a numpy array of shape (n, n).
     """
-    pass
+    return sklearn_cosine(tfidf_matrix)
 
 
 def load_glove(filepath):
@@ -32,7 +35,14 @@ def load_glove(filepath):
 
     Returns a dict mapping each word to a numpy array.
     """
-    pass
+    embeddings = {}
+    with open(filepath, 'r', encoding='utf-8') as f:
+        for line in f:
+            parts = line.split()
+            word = parts[0]
+            vector = np.array(parts[1:], dtype=np.float32)
+            embeddings[word] = vector
+    return embeddings
 
 
 def text_to_glove(text, embeddings):
@@ -41,7 +51,11 @@ def text_to_glove(text, embeddings):
     Skip out-of-vocabulary words. If every word is OOV, return a zero
     vector of shape (50,).
     """
-    pass
+    words = text.lower().split()
+    vectors = [embeddings[w] for w in words if w in embeddings]
+    if not vectors:
+        return np.zeros(50, dtype=np.float32)
+    return np.mean(vectors, axis=0)
 
 
 def extract_bert_embedding(text, tokenizer, model):
@@ -49,7 +63,16 @@ def extract_bert_embedding(text, tokenizer, model):
 
     Returns a numpy array of shape (768,).
     """
-    pass
+    inputs = tokenizer(text, truncation=True, max_length=512, return_tensors='pt')
+    with torch.no_grad():
+        outputs = model(**inputs)
+    token_embeddings = outputs.last_hidden_state
+    attention_mask = inputs['attention_mask']
+    input_mask_expanded = attention_mask.unsqueeze(-1).expand(token_embeddings.size()).float()
+    sum_embeddings = torch.sum(token_embeddings * input_mask_expanded, 1)
+    sum_mask = torch.clamp(input_mask_expanded.sum(1), min=1e-9)
+    embedding = sum_embeddings / sum_mask
+    return embedding[0].numpy()
 
 
 def compare_similarities(texts, queries, tfidf_sim, glove_embeddings,
@@ -63,11 +86,47 @@ def compare_similarities(texts, queries, tfidf_sim, glove_embeddings,
                       "glove": [(text, score), ...],
                       "bert":  [(text, score), ...]}}
     """
-    pass
+    glove_matrix = np.array([text_to_glove(t, glove_embeddings) for t in texts])
+    bert_matrix = np.array([extract_bert_embedding(t, bert_tokenizer, bert_model) for t in texts])
+    
+    glove_sim_matrix = sklearn_cosine(glove_matrix)
+    bert_sim_matrix = sklearn_cosine(bert_matrix)
+    
+    result = {}
+    for q in queries:
+        try:
+            q_idx = texts.index(q)
+        except ValueError:
+            continue
+            
+        q_tfidf_sim = tfidf_sim[q_idx].copy()
+        if hasattr(q_tfidf_sim, "toarray"):
+            q_tfidf_sim = q_tfidf_sim.toarray().flatten()
+        elif isinstance(q_tfidf_sim, np.ndarray) and q_tfidf_sim.ndim == 2:
+            q_tfidf_sim = q_tfidf_sim.flatten()
+        q_tfidf_sim[q_idx] = -1.0
+        tfidf_top_idx = np.argsort(q_tfidf_sim)[::-1][:3]
+        tfidf_top = [(texts[i], float(q_tfidf_sim[i])) for i in tfidf_top_idx]
+        
+        q_glove_sim = glove_sim_matrix[q_idx].copy()
+        q_glove_sim[q_idx] = -1.0
+        glove_top_idx = np.argsort(q_glove_sim)[::-1][:3]
+        glove_top = [(texts[i], float(q_glove_sim[i])) for i in glove_top_idx]
+        
+        q_bert_sim = bert_sim_matrix[q_idx].copy()
+        q_bert_sim[q_idx] = -1.0
+        bert_top_idx = np.argsort(q_bert_sim)[::-1][:3]
+        bert_top = [(texts[i], float(q_bert_sim[i])) for i in bert_top_idx]
+        
+        result[q] = {
+            "tfidf": tfidf_top,
+            "glove": glove_top,
+            "bert": bert_top
+        }
+    return result
 
 
 if __name__ == "__main__":
-    import torch
     from transformers import AutoTokenizer, AutoModel
 
     # Load data
