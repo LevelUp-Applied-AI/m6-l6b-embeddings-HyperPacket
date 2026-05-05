@@ -4,3 +4,5 @@ scikit-learn
 pandas
 numpy<2
 pytest
+matplotlib
+seaborn
